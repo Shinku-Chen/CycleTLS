@@ -79,6 +79,12 @@ type Options struct {
 	OrderAsProvided    bool     `json:"orderAsProvided"` //TODO
 	InsecureSkipVerify bool     `json:"insecureSkipVerify"`
 
+	// Redirect options
+	// CheckRedirect is called before following an HTTP redirect. DisableRedirect
+	// takes precedence when set. The callback is Go-only and excluded from JSON
+	// serialization because function values cannot be marshaled.
+	CheckRedirect func(req *http.Request, via []*http.Request) error `json:"-"`
+
 	// Protocol options
 	ForceHTTP1 bool   `json:"forceHTTP1"`
 	ForceHTTP3 bool   `json:"forceHTTP3"`
@@ -188,6 +194,13 @@ func processRequest(request cycleTLSRequest) (result fullRequest) {
 	)
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	// Apply the per-request redirect hook to the client copy returned by the
+	// pool. The cached client is not modified, so the hook cannot leak into
+	// requests that do not set one.
+	if !request.Options.DisableRedirect && request.Options.CheckRedirect != nil {
+		client.CheckRedirect = request.Options.CheckRedirect
 	}
 
 	// Handle both string body and byte body
@@ -342,6 +355,13 @@ func dispatchHTTP3Request(request cycleTLSRequest) (result fullRequest) {
 		log.Fatal(err)
 	}
 
+	// Apply the per-request redirect hook to the client copy returned by the
+	// pool. The cached client is not modified, so the hook cannot leak into
+	// requests that do not set one.
+	if !request.Options.DisableRedirect && request.Options.CheckRedirect != nil {
+		client.CheckRedirect = request.Options.CheckRedirect
+	}
+
 	// Handle both string body and byte body
 	var bodyReader io.Reader
 	if len(request.Options.BodyBytes) > 0 {
@@ -428,6 +448,13 @@ func dispatchSSERequest(request cycleTLSRequest) (result fullRequest) {
 	)
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	// Apply the per-request redirect hook to the client copy returned by the
+	// pool. The cached client is not modified, so the hook cannot leak into
+	// requests that do not set one.
+	if !request.Options.DisableRedirect && request.Options.CheckRedirect != nil {
+		client.CheckRedirect = request.Options.CheckRedirect
 	}
 
 	// Prepare headers for SSE
@@ -1411,6 +1438,10 @@ func (client CycleTLS) Do(URL string, options Options, Method string) (Response,
 	)
 	if err != nil {
 		return Response{}, err
+	}
+
+	if !options.DisableRedirect && options.CheckRedirect != nil {
+		httpClient.CheckRedirect = options.CheckRedirect
 	}
 
 	// Create request using fhttp
